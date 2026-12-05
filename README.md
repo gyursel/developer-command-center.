@@ -128,3 +128,4 @@ pnpm build
 - https://developers.cloudflare.com/workers/configuration/cron-triggers/
 - https://developers.cloudflare.com/d1/reference/migrations/
 - https://developers.cloudflare.com/workers/configuration/secrets/
+.
