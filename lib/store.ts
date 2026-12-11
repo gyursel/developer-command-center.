@@ -21,9 +21,10 @@ export async function snapshot(){
  const histories=await Promise.all(sites.map(async(s:any)=>{const cached=await get<any[]|null>('checkHistory:'+s.id,null);if(cached)return [s.id,cached] as const;const rows=await db().prepare('SELECT value FROM checks WHERE site_id=? ORDER BY at DESC LIMIT 60').bind(s.id).all<any>();return [s.id,rows.results.map((r:any)=>JSON.parse(r.value))] as const;}));
  const by=new Map(histories);
  const integrations=await get('integrations',{});
+ const traffic=await (await import('./traffic')).trafficSnapshot(sites).catch(()=>null);
  // Staleness is evaluated independently of collection; a stalled collector cannot hide it.
  const last=await get('lastCollection',0);
  // Never write incidents during a frequent dashboard poll.
  const alerts=await db().prepare("SELECT incidents.*, CASE WHEN records.key IS NULL THEN 0 ELSE 1 END AS dismissed FROM incidents LEFT JOIN records ON records.key = 'dismissed:' || incidents.id ORDER BY incidents.opened DESC LIMIT 500").all();
- return {sites:sites.map((s:any)=>{const history=by.get(s.id)||[],st:any=stats.get(s.id);return {...s,latest:history[0]||null,history:[...history].reverse(),samples:st?.samples||0,periodStart:st?.start||null,uptime:st?.measured?Math.round(st.available/st.measured*10000)/100:null};}),settings,links:await get('links',initialLinks),alerts:alerts.results,integrations,lastCollection:last,scheduler:await get('scheduler',{enabled:false,intervalMinutes:60}),credentials:await credentialFlags(),serverTime:Date.now()};
+ return {sites:sites.map((s:any)=>{const history=by.get(s.id)||[],st:any=stats.get(s.id);return {...s,traffic:traffic?.[s.id]??null,latest:history[0]||null,history:[...history].reverse(),samples:st?.samples||0,periodStart:st?.start||null,uptime:st?.measured?Math.round(st.available/st.measured*10000)/100:null};}),settings,links:await get('links',initialLinks),alerts:alerts.results,integrations,lastCollection:last,scheduler:await get('scheduler',{enabled:false,intervalMinutes:60}),credentials:await credentialFlags(),serverTime:Date.now()};
 }
