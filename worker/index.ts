@@ -3,6 +3,7 @@ import {authenticated,sameOrigin,allowedAttempt,verifyPassword,createSession,coo
 import {loginPage} from '../lib/login-page';
 import {collect} from '../lib/collect';
 import {put,snapshot} from '../lib/store';
+import {receiveTraffic,trafficDays} from '../lib/traffic';
 import {publicIntegrations} from '../lib/integrations';
 function secure(r:Response){const headers=new Headers(r.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');headers.set('X-Frame-Options','DENY');headers.set('Referrer-Policy','same-origin');return new Response(r.body,{status:r.status,headers});}
 export default {
@@ -23,6 +24,7 @@ export default {
     if(!valid||data.get('username')!==env.OWNER_USERNAME)return secure(new Response(loginPage(true),{status:401,headers:{'Content-Type':'text/html; charset=utf-8'}}));
     return secure(new Response(null,{status:303,headers:{Location:'/', 'Set-Cookie':cookie(await createSession())}}));
    }
+   if(path==='/api/traffic/event')return secure(await receiveTraffic(req));
    stage='authentication';
    if(!await authenticated(req.headers.get('cookie')||''))return secure(path.startsWith('/api/')?Response.json({error:'Unauthorized'},{status:401}):new Response(null,{status:303,headers:{Location:'/login'}}));
    if(!['GET','HEAD','OPTIONS'].includes(req.method)&&!sameOrigin(req))return new Response(null,{status:403});
@@ -48,6 +50,6 @@ export default {
  },
  async scheduled(_controller:ScheduledController,env:Cloudflare.Env,_ctx:ExecutionContext){
   await collect();await put('scheduler',{enabled:true,intervalMinutes:1,lastRun:Date.now(),provider:'Cloudflare Cron'});
-  await env.DB.batch([env.DB.prepare('DELETE FROM auth_sessions WHERE expires<?').bind(Date.now()),env.DB.prepare('DELETE FROM auth_attempts WHERE expires<?').bind(Date.now())]);
+  await env.DB.batch([env.DB.prepare('DELETE FROM site_traffic WHERE day < ?').bind(trafficDays()[0]),env.DB.prepare('DELETE FROM auth_sessions WHERE expires<?').bind(Date.now()),env.DB.prepare('DELETE FROM auth_attempts WHERE expires<?').bind(Date.now())]);
  }
 };
