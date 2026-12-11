@@ -19,6 +19,23 @@ async function ensureSchema(database:D1Database, scope:'auth'|'traffic'='auth'){
  await database.batch(selected.map(statement=>database.prepare(statement)));
  initialized.add(scope);
 }
+let quotaCache:{day:string;at:number;reads:number}|undefined;
+async function quota(token?:string){
+ const day=new Date().toISOString().slice(0,10);
+ if(!token)return Response.json({missing:true});
+ if(quotaCache?.day===day && Date.now()-quotaCache.at<300000)return Response.json(quotaCache);
+ try{
+  const query=`query { viewer { accounts(filter:{accountTag:"b19bf45754c7abbc3ebe3331899bc27d"}) { d1AnalyticsAdaptiveGroups(limit:1,filter:{date_geq:"${day}",date_leq:"${day}"}) { sum { rowsRead } } } } }`;
+  const r=await fetch('https://api.cloudflare.com/client/v4/graphql',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({query}),signal:AbortSignal.timeout(6000)});
+  const data:any=await r.json();
+  const rows=data?.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups;
+  if(!r.ok||data?.errors?.length||!Array.isArray(rows))throw Error();
+  const reads=rows.length?rows[0]?.sum?.rowsRead:0;
+  if(!Number.isFinite(reads)||reads<0)throw Error();
+  quotaCache={day,reads,at:Date.now()};
+  return Response.json(quotaCache);
+ }catch{return Response.json({unavailable:true},{status:503});}
+}
 export default {
  async fetch(req:Request,env:Cloudflare.Env,ctx:ExecutionContext){
   const url=new URL(req.url);const path=url.pathname;
@@ -47,6 +64,7 @@ export default {
    stage='authentication';
    if(!await authenticated(req.headers.get('cookie')||''))return secure(path.startsWith('/api/')?Response.json({error:'Unauthorized'},{status:401}):new Response(null,{status:303,headers:{Location:'/login'}}));
    if(!['GET','HEAD','OPTIONS'].includes(req.method)&&!sameOrigin(req))return new Response(null,{status:403});
+   if(path==='/api/d1-quota'&&req.method==='GET')return secure(await quota((env as Cloudflare.Env & {D1_ANALYTICS_TOKEN?:string}).D1_ANALYTICS_TOKEN));
    if(path==='/logout'){
     if(req.method!=='POST')return new Response(null,{status:405});await logout(req.headers.get('cookie')||'');return secure(new Response(null,{status:303,headers:{Location:'/login','Set-Cookie':cookie('',0)}}));
    }
