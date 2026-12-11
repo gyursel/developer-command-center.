@@ -6,6 +6,19 @@ import {put,snapshot} from '../lib/store';
 import {receiveTraffic,trafficDays} from '../lib/traffic';
 import {publicIntegrations} from '../lib/integrations';
 function secure(r:Response){const headers=new Headers(r.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');headers.set('X-Frame-Options','DENY');headers.set('Referrer-Policy','same-origin');return new Response(r.body,{status:r.status,headers});}
+const initialized = new Set<string>();
+async function ensureSchema(database:D1Database, scope:'auth'|'traffic'='auth'){
+ if(initialized.has(scope))return;
+ const statements = [
+  "CREATE TABLE IF NOT EXISTS auth_sessions (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, version TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS auth_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS site_traffic ( site_id TEXT NOT NULL, origin TEXT NOT NULL, day TEXT NOT NULL, visits INTEGER NOT NULL DEFAULT 0, views INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(site_id, origin, day) )",
+  "CREATE INDEX IF NOT EXISTS site_traffic_day ON site_traffic(day)"
+];
+ const selected = scope==='auth' ? statements.slice(0,2) : statements.slice(2);
+ await database.batch(selected.map(statement=>database.prepare(statement)));
+ initialized.add(scope);
+}
 export default {
  async fetch(req:Request,env:Cloudflare.Env,ctx:ExecutionContext){
   const url=new URL(req.url);const path=url.pathname;
@@ -18,13 +31,19 @@ export default {
     if(req.method!=='POST')return new Response(null,{status:405});
     if(!sameOrigin(req))return new Response(null,{status:403});
     if(Number(req.headers.get('content-length')||0)>2048)return new Response(null,{status:413});
+    stage='login-schema';
+    await ensureSchema(env.DB);
+    stage='login-attempt';
     if(!await allowedAttempt(req))return secure(new Response(loginPage(true),{status:429,headers:{'Content-Type':'text/html; charset=utf-8','Retry-After':'900'}}));
+    stage='login-body';
     const raw=await req.text();if(raw.length>2048)return new Response(null,{status:413});const data=new URLSearchParams(raw);const password=data.get('password')||'';
+    stage='login-password';
     const valid=password.length<=256&&await verifyPassword(password,env.OWNER_PASSWORD_HASH);
     if(!valid||data.get('username')!==env.OWNER_USERNAME)return secure(new Response(loginPage(true),{status:401,headers:{'Content-Type':'text/html; charset=utf-8'}}));
+    stage='login-session';
     return secure(new Response(null,{status:303,headers:{Location:'/', 'Set-Cookie':cookie(await createSession())}}));
    }
-   if(path==='/api/traffic/event')return secure(await receiveTraffic(req));
+   if(path==='/api/traffic/event'){stage='traffic';await ensureSchema(env.DB,'traffic');return secure(await receiveTraffic(req));}
    stage='authentication';
    if(!await authenticated(req.headers.get('cookie')||''))return secure(path.startsWith('/api/')?Response.json({error:'Unauthorized'},{status:401}):new Response(null,{status:303,headers:{Location:'/login'}}));
    if(!['GET','HEAD','OPTIONS'].includes(req.method)&&!sameOrigin(req))return new Response(null,{status:403});
@@ -49,6 +68,8 @@ export default {
   }
  },
  async scheduled(_controller:ScheduledController,env:Cloudflare.Env,_ctx:ExecutionContext){
+  await ensureSchema(env.DB);
+  await ensureSchema(env.DB,'traffic');
   await collect();await put('scheduler',{enabled:true,intervalMinutes:1,lastRun:Date.now(),provider:'Cloudflare Cron'});
   await env.DB.batch([env.DB.prepare('DELETE FROM site_traffic WHERE day < ?').bind(trafficDays()[0]),env.DB.prepare('DELETE FROM auth_sessions WHERE expires<?').bind(Date.now()),env.DB.prepare('DELETE FROM auth_attempts WHERE expires<?').bind(Date.now())]);
  }
