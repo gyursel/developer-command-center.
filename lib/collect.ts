@@ -18,6 +18,7 @@ async function maintainStats(sites:any[]){
  // One bounded historical reconciliation per day, after history retention is applied.
  const day=Math.floor(Date.now()/86400000);
  if(await get('checkStatsDay',-1)===day)return;
+await db().prepare('DELETE FROM checks WHERE at < ?').bind(Date.now()-30*86400000).run();
  for(const site of sites){
   const r=await db().prepare("SELECT count(*) as samples,min(at) as start,sum(CASE WHEN json_extract(value,'$.status') IN ('Online','Warning') THEN 1 ELSE 0 END) as available,sum(CASE WHEN json_extract(value,'$.status') != 'Unknown' THEN 1 ELSE 0 END) as measured FROM checks WHERE site_id=?").bind(site.id).first<any>();
   await put('checkStats:'+site.id,{samples:r?.samples||0,start:r?.start||null,available:r?.available||0,measured:r?.measured||0});
@@ -51,7 +52,6 @@ export async function collect(siteId?:string){
   }));
   if(!siteId){await syncIntegrations(settings);await put('lastCollection',Date.now());await incident('collector:stale',false);}
   if(!siteId){
-   await db().prepare('DELETE FROM checks WHERE at < ?').bind(Date.now()-30*86400000).run();
    await maintainStats(sites);
   }
   return {busy:false,checked:count,at:Date.now()};
