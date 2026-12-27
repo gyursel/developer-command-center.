@@ -25,7 +25,7 @@ await db().prepare('DELETE FROM checks WHERE at < ?').bind(Date.now()-30*8640000
  }
  await put('checkStatsDay',day);
 }
-export async function collect(siteId?:string){
+export async function collect(siteId?:string,scheduled=false){
  await seed();if(await get('probeVersion',0)<2){await db().prepare("UPDATE checks SET value=json_set(value,'$.status','Unknown','$.error','Невалидно измерване от стара версия на collector') WHERE json_extract(value,'$.error')='Неуспешна HTTP/DNS/TLS проверка'").run();await db().prepare("DELETE FROM records WHERE key LIKE 'availability:%'").run();await put('probeVersion',2);}const now=Date.now(),owner=crypto.randomUUID();
  const lock=await db().prepare('INSERT INTO leases(key,until,owner) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET until=excluded.until,owner=excluded.owner WHERE leases.until < ? RETURNING owner').bind('collect',now+900000,owner,now).first<any>();
  if(lock?.owner!==owner)return {busy:true};
@@ -34,6 +34,7 @@ export async function collect(siteId?:string){
   let count=0;
   // Batches of two: bounded socket and DNS concurrency, one persisted result consumed by all modules.
   for(let i=0;i<selected.length;i+=2)await Promise.all(selected.slice(i,i+2).map(async site=>{
+   if(scheduled && /^https?:\/\/apex-drive-bulgaria\.vercel\.app(?:[\/?#:]|$)/i.test(site.url))return;
    const previous=await db().prepare('SELECT at FROM checks WHERE site_id=? ORDER BY at DESC LIMIT 1').bind(site.id).first<any>();
    if(previous&&Date.now()-previous.at<60000)return;
    const result=await probe(site.url);if(result.status==='Unknown'){await db().prepare('INSERT INTO checks(id,site_id,at,value) VALUES(?,?,?,?)').bind(crypto.randomUUID(),site.id,result.at,JSON.stringify(result)).run();count++;await recordStats(site.id,result);return;}const old=await get<any>('availability:'+site.id,null);const next:any={...nextAvailability(old,result.status),announced:old?.announced||false};next.announced=next.announced||next.transition;

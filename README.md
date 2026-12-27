@@ -89,7 +89,7 @@ Mutations изискват съвпадащ Origin. Header-и, имитиращ�
 
 ## Независим фонов мониторинг
 
-`triggers.crons` е `* * * * *`: всяка минута. Worker scheduled handler
+`triggers.crons` е `0,30 * * * *` на всеки 30 минути. Спреният apex-drive-bulgaria.vercel.app се проверява само ръчно. Worker scheduled handler
 извиква същия collector директно; браузър, Mac и ChatGPT не са необходими.
 Dashboard показва графика активен след първото успешно cron изпълнение.
 След deployment провери Cloudflare → Worker → Triggers/Cron Events. Реално

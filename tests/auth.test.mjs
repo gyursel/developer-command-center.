@@ -30,3 +30,10 @@ test('login requires same origin and issues secure HttpOnly cookie; logout revok
 test('expired and tampered sessions fail; password rotation invalidates sessions',async()=>{let token=await auth.createSession();assert.ok(await auth.authenticated('dcc_session='+token));assert.equal(await auth.authenticated('dcc_session='+token.slice(0,-1)+'z'),false);sql.prepare('UPDATE auth_sessions SET expires=0').run();assert.equal(await auth.authenticated('dcc_session='+token),false);token=await auth.createSession();const old=env.OWNER_PASSWORD_HASH;env.OWNER_PASSWORD_HASH+='x';assert.equal(await auth.authenticated('dcc_session='+token),false);env.OWNER_PASSWORD_HASH=old;});
 test('login rate limit persists in database',async()=>{sql.exec('DELETE FROM auth_attempts');for(let i=0;i<10;i++)assert.equal(await auth.allowedAttempt(req('/login')),true);assert.equal(await auth.allowedAttempt(req('/login')),false)});
 test('scheduled handler invokes collector without browser or session',async()=>{await worker.scheduled({},env,{});assert.ok(globalThis.__scheduled)});
+test('ignore old minute triggers between half-hour checks',async()=>{
+ globalThis.__scheduled=false;
+ await worker.scheduled({scheduledTime:Date.UTC(2026,11,27,9,1)},env,{});
+ assert.equal(globalThis.__scheduled,false);
+ await worker.scheduled({scheduledTime:Date.UTC(2026,11,27,9,30)},env,{});
+ assert.ok(globalThis.__scheduled);
+});

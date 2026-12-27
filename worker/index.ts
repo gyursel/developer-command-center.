@@ -47,7 +47,8 @@ export default {
   }
  },
  async scheduled(_controller:ScheduledController,env:Cloudflare.Env,_ctx:ExecutionContext){
-  await collect();await put('scheduler',{enabled:true,intervalMinutes:1,lastRun:Date.now(),provider:'Cloudflare Cron'});
+  if (_controller.scheduledTime != null && new Date(_controller.scheduledTime).getUTCMinutes() % 30 !== 0) return;
+  await collect(undefined,true);await put('scheduler',{enabled:true,intervalMinutes:30,lastRun:Date.now(),provider:'Cloudflare Cron'});
   await env.DB.batch([env.DB.prepare('DELETE FROM auth_sessions WHERE expires<?').bind(Date.now()),env.DB.prepare('DELETE FROM auth_attempts WHERE expires<?').bind(Date.now())]);
  }
 };
